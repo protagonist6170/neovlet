@@ -16,7 +16,8 @@ import Testing
 
   @Test func authorizationWaitDoesNotSpendTheStartupBudgetOrRegisterACreation() async throws {
     let fixture = SessionFixture()
-    let session = fixture.makeSession(startupTimeout: 0.1)
+    let clock = ManualSessionClock()
+    let session = fixture.makeSession(startupTimeout: 0.1, clock: clock)
     fixture.ghostty.pauseAuthorization = true
     let opening = Task {
       try await fixture.perform(on: session, .activate, using: fixture.dependencies)
@@ -25,7 +26,7 @@ import Testing
     #expect(fixture.store.record == nil)
     #expect(fixture.ghostty.creates == 0)
     #expect(session.requestTermination(.userRequested) == .cancel)
-    try await Task.sleep(for: .milliseconds(150))
+    clock.advance(by: 1)
     fixture.ghostty.authorizationGate?.resume()
     #expect(try await opening.value == .focused)
     #expect(fixture.ghostty.creates == 1)
@@ -69,13 +70,38 @@ import Testing
     #expect(fixture.ghostty.launchCommand?.hasSuffix(CommandRunner.quote(file.path)) == true)
   }
 
+  @Test func retryAfterAuthorizationFailureExcludesBothConsentWaits() async throws {
+    let fixture = SessionFixture()
+    let clock = ManualSessionClock()
+    let session = fixture.makeSession(startupTimeout: 0.1, clock: clock)
+    var attempts = 0
+    fixture.ghostty.onAuthorize = {
+      attempts += 1
+      clock.advance(by: 10)
+      if attempts == 1 { throw AppFailure.message("Ghostty instance changed") }
+    }
+    let opening = Task {
+      try await fixture.perform(on: session, .activate, using: fixture.dependencies)
+    }
+    try await eventually { clock.waitingCount == 1 }
+    #expect(fixture.store.record == nil)
+    clock.advance(by: 0.001)
+    #expect(try await opening.value == .focused)
+    #expect(attempts == 2)
+    #expect(fixture.ghostty.creates == 1)
+  }
+
   @Test func repeatedPreflightFailureStopsWithoutCreatingARegistration() async throws {
     let fixture = SessionFixture()
-    let session = fixture.makeSession(startupTimeout: 0.02)
+    let clock = ManualSessionClock()
+    let session = fixture.makeSession(startupTimeout: 0.02, clock: clock)
     fixture.ghostty.onAuthorize = { throw AppFailure.message("Ghostty still exiting") }
-    await #expect(throws: ReportFailure.self) {
-      _ = try await fixture.perform(on: session, .activate, using: fixture.dependencies)
+    let opening = Task {
+      try await fixture.perform(on: session, .activate, using: fixture.dependencies)
     }
+    try await eventually { clock.waitingCount == 1 }
+    clock.advance(by: 0.03)
+    await #expect(throws: ReportFailure.self) { _ = try await opening.value }
     #expect(fixture.store.record == nil)
     #expect(fixture.store.record == nil)
     #expect(fixture.ghostty.creates == 0)
@@ -241,8 +267,9 @@ import Testing
 
   @Test func preparationUsesTheStartupBudgetAndCannotCreateAfterItExpires() async throws {
     let fixture = SessionFixture()
-    let session = fixture.makeSession(startupTimeout: 0.02)
-    fixture.ghostty.preparationDelay = 0.03
+    let clock = ManualSessionClock()
+    let session = fixture.makeSession(startupTimeout: 0.02, clock: clock)
+    fixture.ghostty.onPrepare = { clock.advance(by: 0.03) }
     await #expect(throws: ReportFailure.self) {
       _ = try await fixture.perform(on: session, .activate, using: fixture.dependencies)
     }
@@ -304,14 +331,44 @@ import Testing
     #expect(fixture.neovim.deliveries.isEmpty)
   }
 
+  @Test func receiptPollingUsesItsBudgetWithoutResending() async throws {
+    for succeeds in [true, false] {
+      let fixture = SessionFixture()
+      let clock = ManualSessionClock()
+      let session = fixture.makeSession(startupTimeout: 1, clock: clock)
+      _ = try await fixture.perform(on: session, .activate, using: fixture.dependencies)
+      fixture.neovim.verificationFails = true
+      let file = URL(fileURLWithPath: #filePath)
+      let opening = Task {
+        try await fixture.perform(on: session, .files([file]), using: fixture.dependencies)
+      }
+      try await eventually { clock.waitingCount == 1 }
+      if succeeds {
+        fixture.neovim.verificationFails = false
+        clock.advance(by: 0.001)
+        #expect(try await opening.value == .opened)
+      } else {
+        clock.advance(by: 2)
+        await #expect(throws: ReportFailure.self) { _ = try await opening.value }
+        #expect(fixture.lastStop(session)?.current?.operation == .delivery)
+      }
+      #expect(fixture.neovim.deliveries == [[file]])
+      #expect(fixture.ghostty.creates == 1)
+    }
+  }
+
   @Test func aRunningTerminalWithUnconfirmedRPCIsNeverDiscarded() async throws {
     let fixture = SessionFixture()
-    let session = fixture.makeSession(startupTimeout: 0.03)
+    let clock = ManualSessionClock()
+    let session = fixture.makeSession(startupTimeout: 0.03, clock: clock)
     fixture.neovim.identificationFails = true
     fixture.ghostty.terminalFinished = false
-    await #expect(throws: ReportFailure.self) {
-      _ = try await fixture.perform(on: session, .activate, using: fixture.dependencies)
+    let opening = Task {
+      try await fixture.perform(on: session, .activate, using: fixture.dependencies)
     }
+    try await eventually { clock.waitingCount == 1 }
+    clock.advance(by: 0.04)
+    await #expect(throws: ReportFailure.self) { _ = try await opening.value }
     #expect(fixture.store.record?.terminalID == "owned")
     #expect(fixture.lastStop(session) != nil)
     #expect(fixture.ghostty.closedTerminals.isEmpty)
@@ -493,7 +550,8 @@ struct ReportFailure: Error {
   lazy var session = makeSession()
 
   func makeSession(
-    startupTimeout: TimeInterval = 1, ready: Bool = true, store: (any SessionStoring)? = nil
+    startupTimeout: TimeInterval = 1, ready: Bool = true, store: (any SessionStoring)? = nil,
+    clock: any SessionClock = SystemSessionClock()
   ) -> Session {
     let observer = SessionObserver()
     let session = Session(
@@ -507,7 +565,7 @@ struct ReportFailure: Error {
         if let processProblem { throw processProblem }
         if pid == 10 { return application }
         return pid == 20 && alive ? editor : nil
-      }, startupTimeout: startupTimeout, pollInterval: 0.001,
+      }, startupTimeout: startupTimeout, pollInterval: 0.001, clock: clock,
       scheduleMonitor: { tick in
         observer.tick = tick
         return { observer.monitorCancelled = true }
@@ -639,6 +697,7 @@ struct ReportFailure: Error {
   var launchCommand: String?
   var observedDependencies: [Dependencies] = []
   var preparationDelay: TimeInterval = 0
+  var onPrepare: (() -> Void)?
   var creates = 0
   var focuses = 0
   var lookupFails = false
@@ -656,7 +715,8 @@ struct ReportFailure: Error {
   }
   func prepare(_ dependencies: Dependencies, deadline: TimeInterval) async throws -> ProcessIdentity
   {
-    try await Task.sleep(for: .seconds(preparationDelay))
+    onPrepare?()
+    if preparationDelay > 0 { try await Task.sleep(for: .seconds(preparationDelay)) }
     return ProcessIdentity(pid: 10, startedSeconds: 100, startedMicroseconds: 0)
   }
   func create(
@@ -702,6 +762,7 @@ struct ReportFailure: Error {
 
 @MainActor final class TestNeovim: NeovimAccess {
   var onVerify: (() -> Void)?
+  var verificationFails = false
   var onIdentify: (() -> Void)?
   var identificationFails = false
   var pauseIdentification = false
@@ -731,5 +792,8 @@ struct ReportFailure: Error {
   }
   func verify(_ files: [URL], endpoint: URL, executable: URL, pid: Int32, timeout: TimeInterval)
     async throws
-  { onVerify?() }
+  {
+    onVerify?()
+    if verificationFails { throw AppFailure.timedOut }
+  }
 }

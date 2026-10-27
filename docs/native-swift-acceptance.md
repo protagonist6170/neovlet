@@ -23,14 +23,19 @@ appearance, remains a separate acceptance step.
 
 ## Automated coverage
 
-The current source passed all 81 tests across seven suites on 2026-10-23, including
-parameterized cases. Strict Swift formatting, syntax checks for both shell scripts,
-and plist validation also passed. Documentation links, anchors, and source references
-were checked as part of this baseline update.
+The 2026-10-23 baseline passed 81 tests across seven suites, including parameterized
+cases. Strict Swift formatting, shell syntax checks, plist validation, and documentation
+references also passed at that baseline. On 2026-10-27, the updated default suite
+passed with the isolated Neovim integration suite skipped; that suite passed separately
+with Neovim 0.12.6. Strict Swift formatting also passed. These checks do not establish
+the remaining desktop or distribution gates.
 
 Tests run against the production request interface with isolated storage, controlled
 platform adapters, and real subprocesses or pseudoterminals where those boundaries
-matter. They do not contact the user's daily Ghostty or Neovim sessions.
+matter. They do not contact the user's daily Ghostty or Neovim sessions. Neovim adapter
+checks use an isolated command and socket fixture by default. An explicitly enabled
+protocol test starts its own editor with a private endpoint, pseudoterminal, and XDG
+directories; it does not establish Ghostty desktop behavior.
 
 | Area | Required assertions |
 | --- | --- |
@@ -61,6 +66,7 @@ Run the repository checks with:
 
 ```sh
 swift test
+NEOVLET_TEST_NVIM=/absolute/path/to/nvim swift test --filter NeovimIntegrationTests
 xcrun swift-format lint --strict --recursive Sources tests scripts/build.swift Package.swift
 bash -n scripts/build.sh
 bash -n scripts/release.sh

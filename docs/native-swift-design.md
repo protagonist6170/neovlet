@@ -49,7 +49,9 @@ flowchart TD
     Session --> Settings[Settings.swift]
     Session --> Ghostty[Ghostty.swift]
     Session --> Neovim[Neovim.swift]
-    Session --> Store[SessionStore.swift]
+    Session --> Registration[SessionRegistration.swift]
+    Registration --> Store[SessionStore.swift]
+    Session --> Budget[OperationBudget.swift]
     Session --> Launch[TerminalLaunch.swift]
     Neovim --> Runner[CommandRunner.swift]
     Ghostty --> Script[Ghostty.applescript]
@@ -57,12 +59,14 @@ flowchart TD
 ```
 
 The package contains one executable target and one test target. Production code has
-nine Swift files and one AppleScript resource:
+11 Swift files and one AppleScript resource:
 
 | File | Owns |
 | --- | --- |
 | `Sources/Neovlet/App.swift` | Native entry, AppKit events, menu bar, settings/recovery presentation, and execution of approved termination. |
-| `Sources/Neovlet/Session.swift` | The sole intent queue, dependency selection, operation exclusion, reports, recovery, monitoring, and lifecycle decisions. |
+| `Sources/Neovlet/Session.swift` | The sole intent queue, dependency selection, operation exclusion, reports, recovery orchestration, monitoring, and lifecycle decisions. |
+| `Sources/Neovlet/SessionRegistration.swift` | Registration evidence, reconciliation, commit publication, and final deletion checks. |
+| `Sources/Neovlet/OperationBudget.swift` | Session's monotonic deadline calculations and consent-time exclusion. |
 | `Sources/Neovlet/Ghostty.swift` | Terminal creation, lookup, TTY verification, focus, safe closure, and scripting-error decoding. |
 | `Sources/Neovlet/TerminalLaunch.swift` | Launch handshake, bounded layout wait, and the executable's internal editor-launch branch. |
 | `Sources/Neovlet/Neovim.swift` | Known-endpoint RPC, server/TUI association, file delivery, and receipt confirmation. |
@@ -124,7 +128,11 @@ metadata rather than a delay to guess whether files will arrive. Session remains
 the sole authority for creation when callbacks overlap or repeat.
 
 A single operation slot serializes dependency resolution, session operations,
-monitor cleanup, and explicit recovery across `await` points. New requests enter
+monitor cleanup, and explicit recovery across `await` points. SessionRegistration
+has no queue or tasks; Session retains the slot while invoking its synchronous
+registration operations. OperationBudget uses a SessionClock to calculate remaining
+time and exclude authorization waits. Production uses monotonic system time; focused
+tests advance an internal clock without changing platform or terminal deadlines. New requests enter
 synchronously, fixing their order immediately. `MainActor` alone is insufficient,
 especially when synchronous AppleScript calls allow nested event-loop callbacks.
 
@@ -250,8 +258,8 @@ successfully `committed` by this process. Unconfirmed state retains the baseline
 at most one candidate, and the unresolved reason. A candidate protects known live
 identities but cannot authorize delivery, focus, or creation.
 
-`beginRegistration` and `advanceRegistration` centralize record construction,
-saving, and publication. Every advance checks generation, endpoint, dependencies,
+SessionRegistration's `beginRegistration` and `advanceRegistration` centralize
+record construction, saving, and publication. Every advance checks generation, endpoint, dependencies,
 and known nonempty identities. Reconfirming `ready` never moves the phase backward;
 identical snapshots may still be saved.
 
@@ -310,7 +318,8 @@ pane and registration without inspecting or changing Ghostty configuration. Hidd
 Quick Terminal still counts. Query failure also preserves state. Monitoring may
 finish later when the other terminals disappear; explicit recovery remains available.
 
-`removeRegistration` centralizes normal and user-confirmed deletion. Normal cleanup
+Session coordinates normal and user-confirmed deletion; SessionRegistration owns
+final identity checks, durable deletion, and publication of confirmed absence. Normal cleanup
 checks every known editor and retains terminal safeguards. Without editor identity,
 a missing endpoint alone is insufficient. Explicit clearing can handle corrupt data
 but checks baseline, candidate, disk, and all retained conflicts. Live identities
@@ -448,6 +457,9 @@ Ghostty or Neovim sessions.
 | `SettingsTests.swift` | Dependency discovery, explicit paths, symbolic links, damaged preferences, ambiguity, and storage isolation. |
 | `TerminalLaunchTests.swift` | Real TTY size changes, launch gating, argv, login environment, working directory, orphaned handshake cleanup, timeout, cancellation, and TTY mismatch. |
 | `CommandRunnerTests.swift` | Literal arguments, Ghostty command quoting, concurrent large output, and timeout reaping. |
+| `NeovimTests.swift` | Real adapter decoding, identity and receipt checks, and literal delivery arguments using local command and socket fixtures. |
+| `NeovimIntegrationTests.swift` | Explicitly enabled isolated Neovim protocol, startup and delivery with a pseudoterminal. |
+| `OperationBudgetTests.swift` | Monotonic budget boundaries, consent exclusion, and controlled-clock cancellation. |
 
 Registration tests use real SessionStore files with checkpoints at
 `beforeReplacement`, `afterReplacement`, `beforeFileSync`, `afterUnlink`, and

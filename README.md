@@ -98,6 +98,17 @@ bash -n scripts/build.sh
 bash -n scripts/release.sh
 ```
 
+The default suite does not require Neovim. To include the isolated real-editor
+protocol test, explicitly select a compatible executable:
+
+```sh
+NEOVLET_TEST_NVIM=/absolute/path/to/nvim swift test --filter NeovimIntegrationTests
+```
+
+The test uses a private endpoint, pseudoterminal, temporary files, and isolated XDG
+directories. An invalid or incompatible explicitly selected executable fails the test.
+This is not a Ghostty desktop acceptance run.
+
 Tests cover the session interface, request ordering, settings, registration failures,
 process identity, subprocess handling, and launch coordination with real pseudoterminals.
 They use isolated storage and test adapters without contacting daily Ghostty or
