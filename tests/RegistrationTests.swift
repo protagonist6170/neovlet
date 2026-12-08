@@ -57,7 +57,7 @@ import Testing
     let contents = try? Data(contentsOf: test.registrationURL)
     let removals = test.faults.directoryRemovals
     let saves = test.faults.saves.count
-    test.fixture.neovim.identificationFails = true
+    test.fixture.neovim.respondsToProbe = false
     await #expect(throws: AppFailure.self) { try await test.fixture.forget(on: session) }
     #expect(test.observer.reports.last == .recovery(.refused(.editorStillRunning)))
     let termination = session.requestTermination(.automatic)
@@ -213,7 +213,7 @@ import Testing
     #expect(try test.store.load()?.terminalID == nil)
     #expect(!released)
     #expect(test.fixture.ghostty.creates == 1)
-    #expect(test.fixture.lastStop(test.session)?.current?.operation == .creation)
+    #expect(test.fixture.lastStop(test.session)?.current?.progress == .creating)
     // The ID absent from disk is still used to check the waiting terminal on explicit recovery.
     test.fixture.neovim.identificationFails = true
     test.fixture.ghostty.terminalFinished = false
@@ -241,7 +241,7 @@ import Testing
     case .missing: try test.store.forget()
     case .corrupt: try Data("broken".utf8).write(to: test.registrationURL)
     }
-    test.fixture.neovim.identificationFails = true
+    test.fixture.neovim.respondsToProbe = false
     await #expect(throws: AppFailure.self) { try await test.fixture.forget(on: test.session) }
     #expect(test.observer.reports.last == .recovery(.refused(.editorStillRunning)))
     test.fixture.processProblem = AppFailure.message("process identity unavailable")
@@ -265,7 +265,7 @@ import Testing
     }
     await #expect(throws: ReportFailure.self) { try await test.perform(.activate) }
     #expect(throws: AppFailure.self) { try test.store.load() }
-    test.fixture.neovim.identificationFails = true
+    test.fixture.neovim.respondsToProbe = false
     await #expect(throws: AppFailure.self) { try await test.fixture.forget(on: test.session) }
     #expect(test.observer.reports.last == .recovery(.refused(.editorStillRunning)))
     #expect(test.fixture.ghostty.creates == 1)
@@ -341,12 +341,11 @@ import Testing
     #expect(test.faults.saves.last?.phase == .ready)
     #expect(test.faults.saves.count == start + 1)
     #expect(try test.store.load() == partial)
-    test.fixture.neovim.identificationFails = true
+    test.fixture.neovim.respondsToProbe = false
     await #expect(throws: AppFailure.self) { try await test.fixture.forget(on: test.session) }
     #expect(test.observer.reports.last == .recovery(.refused(.editorStillRunning)))
     test.faults.fail = nil
     test.fixture.neovim.onIdentify = nil
-    test.fixture.neovim.identificationFails = false
     _ = try await test.perform(.activate)
     #expect(try test.store.load() == baseline)
     #expect(test.fixture.ghostty.creates == 1)
@@ -446,12 +445,12 @@ import Testing
     let old = try test.store.allocate(using: test.fixture.dependencies)
     try test.store.save(old)
     _ = test.session
-    test.fixture.neovim.pauseIdentification = true
+    test.fixture.neovim.pauseProbe = true
     test.session.forgetAfterUserConfirmation()
-    try await eventually { test.fixture.neovim.identificationGate != nil }
+    try await eventually { test.fixture.neovim.probeGate != nil }
     let replacement = try test.store.allocate(using: test.fixture.dependencies)
     try test.store.save(replacement)
-    test.fixture.neovim.identificationGate?.resume(throwing: AppFailure.timedOut)
+    test.fixture.neovim.probeGate?.resume(returning: false)
     try await eventually {
       test.observer.reports.contains { if case .recovery(.failed) = $0 { true } else { false } }
     }
@@ -466,12 +465,12 @@ import Testing
     try test.store.save(old)
     _ = test.session
     try Data("broken".utf8).write(to: test.registrationURL)
-    test.fixture.neovim.pauseIdentification = true
+    test.fixture.neovim.pauseProbe = true
     test.session.forgetAfterUserConfirmation()
-    try await eventually { test.fixture.neovim.identificationGate != nil }
+    try await eventually { test.fixture.neovim.probeGate != nil }
     let replacement = try test.store.allocate(using: test.fixture.dependencies)
     try test.store.save(replacement)
-    test.fixture.neovim.identificationGate?.resume(throwing: AppFailure.timedOut)
+    test.fixture.neovim.probeGate?.resume(returning: false)
     try await eventually {
       test.observer.reports.contains { if case .recovery(.failed) = $0 { true } else { false } }
     }
@@ -490,7 +489,7 @@ import Testing
     #expect(try test.store.load() == record)
     #expect(test.faults.directoryRemovals == 0)
     #expect(test.fixture.ghostty.creates == 0)
-    test.fixture.neovim.identificationFails = true
+    test.fixture.neovim.respondsToProbe = false
     try await test.fixture.forget(on: test.session)
     #expect(try test.store.load() == nil)
   }
