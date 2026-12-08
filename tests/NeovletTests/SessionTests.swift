@@ -64,7 +64,9 @@ import Testing
     #expect(try await fixture.perform(.files([file]), using: fixture.dependencies) == .opened)
     #expect(attempts == 2)
     #expect(fixture.ghostty.creates == 1)
+    // Without RPC delivery, the startup argv is the only evidence the retried request kept its file.
     #expect(fixture.neovim.deliveries.isEmpty)
+    #expect(fixture.ghostty.launchCommand?.hasSuffix(CommandRunner.quote(file.path)) == true)
   }
 
   @Test func repeatedPreflightFailureStopsWithoutCreatingARegistration() async throws {

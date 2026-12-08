@@ -313,11 +313,17 @@ import Testing
     await #expect(throws: ReportFailure.self) {
       try await test.perform(.files([URL(fileURLWithPath: #filePath)]))
     }
-    #expect(test.faults.failures > 0)
+    // Exactly one attempt: the request must stop instead of retrying the unconfirmed commit.
+    #expect(test.faults.failures == 1)
     #expect(test.fixture.neovim.deliveries.isEmpty)
     #expect(test.fixture.ghostty.focuses == focusesBeforeRequest)
 
+    // The rewritten payload equals the committed one, so disk contents alone cannot show
+    // whether the monitor retried the save. The fault stays armed: a retry would be recorded.
+    let saves = test.faults.saves.count
     test.fixture.tick(test.session)
+    #expect(test.faults.saves.count == saves)
+    #expect(test.faults.failures == 1)
     #expect(try test.store.load() == committed)
 
     test.faults.fail = nil
