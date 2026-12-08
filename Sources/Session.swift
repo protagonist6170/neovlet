@@ -1,13 +1,6 @@
 import Darwin
 import Foundation
 
-private struct SessionFailure: Error, LocalizedError {
-  enum Kind { case input, unavailable, uncertain, focus }
-  let kind: Kind
-  let message: String
-  var errorDescription: String? { message }
-}
-
 /// Owns open requests, settings waits, recovery, reports and termination decisions.
 @MainActor final class Session {
   enum Request: Equatable {
@@ -28,13 +21,16 @@ private struct SessionFailure: Error, LocalizedError {
     case focusFailed(confirmed: FocusFact, problem: Problem)
   }
   enum FocusFact: Equatable { case filesDelivered, sessionReady }
-  struct UnconfirmedRequest: Equatable {
+  struct InterruptedRequest: Equatable {
     let request: Request
-    let operation: UnconfirmedOperation
+    let progress: RequestProgress
   }
-  enum UnconfirmedOperation: Equatable { case creation, delivery, sessionVerification }
+  enum RequestProgress: Equatable {
+    case creating, delivering
+    case confirmed(FocusFact)
+  }
   struct StopReport: Equatable {
-    let current: UnconfirmedRequest?
+    let current: InterruptedRequest?
     let notProcessed: [Request]
     let problem: Problem
   }
@@ -69,6 +65,14 @@ private struct SessionFailure: Error, LocalizedError {
   private struct Pending {
     let id = UUID()
     let request: Request
+  }
+  private struct OpeningRequest {
+    let request: Request
+    var progress: RequestProgress?
+
+    mutating func confirmReadyForFocus() {
+      progress = .confirmed(request.files.isEmpty ? .sessionReady : .filesDelivered)
+    }
   }
   private struct Notification {
     let event: Event
@@ -108,7 +112,6 @@ private struct SessionFailure: Error, LocalizedError {
   private var notifying = false
   private var terminationNotificationQueued = false
   private var cancelMonitor: (@MainActor () -> Void)?
-  private var unconfirmedOperation: UnconfirmedOperation?
 
   init(
     store: any SessionStoring, ghostty: any GhosttyAccess, neovim: any NeovimAccess,
@@ -218,7 +221,6 @@ private struct SessionFailure: Error, LocalizedError {
   private func processNext() async {
     defer {
       operation = nil
-      unconfirmedOperation = nil
       advance()
     }
     guard settingsState == .closed, presentations.isEmpty, let pending = queue.first else { return }
@@ -265,8 +267,9 @@ private struct SessionFailure: Error, LocalizedError {
     }
     queue.removeFirst()
     operation = .opening
+    var opening = OpeningRequest(request: pending.request)
     do {
-      if let outcome = try await handle(pending.request, selected, target: target) {
+      if let outcome = try await handle(&opening, selected, target: target) {
         report(.request(RequestReport(request: pending.request, result: .completed(outcome))))
       } else {
         // A recovered waiting terminal ended. No files were sent; choose new settings next.
@@ -274,17 +277,15 @@ private struct SessionFailure: Error, LocalizedError {
       }
     } catch {
       if tracking.requiresVerification {
-        let current = unconfirmedOperation.map {
-          UnconfirmedRequest(request: pending.request, operation: $0)
+        let current = opening.progress.map {
+          InterruptedRequest(request: opening.request, progress: $0)
         }
         if current == nil { queue.insert(pending, at: 0) }
         stopRequests(current: current, problem: problem(error))
       } else {
         let result: RequestResult
-        if let failure = error as? SessionFailure, failure.kind == .focus {
-          result = .focusFailed(
-            confirmed: pending.request.files.isEmpty ? .sessionReady : .filesDelivered,
-            problem: problem(error))
+        if case .confirmed(let fact) = opening.progress {
+          result = .focusFailed(confirmed: fact, problem: problem(error))
         } else {
           result = .notPerformed(problem(error))
         }
@@ -325,11 +326,11 @@ private struct SessionFailure: Error, LocalizedError {
 
   /// A nil result retries only after a positively ended, interrupted startup was cleaned up.
   private func handle(
-    _ request: Request, _ selected: Dependencies?, target: RegistrationTarget?
+    _ opening: inout OpeningRequest, _ selected: Dependencies?, target: RegistrationTarget?
   ) async throws -> Outcome? {
     guard let target else {
       guard let selected else { return nil }
-      return try await create(request, selected)
+      return try await create(&opening, selected)
     }
     let record = target.record
     do { try await ghostty.authorize(record.dependencies) } catch {
@@ -342,15 +343,16 @@ private struct SessionFailure: Error, LocalizedError {
       tracking.markVerification(error)
       throw error
     }
+    let request = opening.request
     do {
       let identity = try await connect(record, record.dependencies)
-      if !request.files.isEmpty {
-        unconfirmedOperation = .delivery
+      if request.files.isEmpty {
+        opening.confirmReadyForFocus()
+      } else {
+        opening.progress = .delivering
         try await neovim.deliver(
           request.files, endpoint: record.endpoint, executable: record.dependencies.neovim)
-        try await waitForReceipt(
-          request.files, record: record, identity: identity, selected: record.dependencies)
-        unconfirmedOperation = nil
+        try await waitForReceipt(&opening, record: record, identity: identity)
       }
     } catch {
       tracking.markVerification(error)
@@ -369,7 +371,7 @@ private struct SessionFailure: Error, LocalizedError {
     enqueue(.report(value, presentation: presentationOpened()))
   }
 
-  private func stopRequests(current: UnconfirmedRequest? = nil, problem: Problem) {
+  private func stopRequests(current: InterruptedRequest? = nil, problem: Problem) {
     let remaining = queue.map(\.request)
     queue.removeAll()
     report(.stopped(StopReport(current: current, notProcessed: remaining, problem: problem)))
@@ -469,12 +471,11 @@ private struct SessionFailure: Error, LocalizedError {
     if let record = target?.record {
       if let editor = record.editor {
         if try process(editor.pid) == editor { return .refused(.editorStillRunning) }
-      } else if case .userConfirmed = mode {
-        if (try? await neovim.identify(
-          endpoint: record.endpoint, executable: record.dependencies.neovim, timeout: 2)) != nil
-        {
-          return .refused(.endpointStillResponding)
-        }
+      } else if case .userConfirmed = mode,
+        await neovim.responds(
+          at: record.endpoint, executable: record.dependencies.neovim, timeout: 2)
+      {
+        return .refused(.endpointStillResponding)
       }
     }
     guard
@@ -488,7 +489,7 @@ private struct SessionFailure: Error, LocalizedError {
 
   private static func validate(_ request: Request) throws {
     if case .files(let files) = request, files.isEmpty {
-      throw SessionFailure(kind: .input, message: "没有收到文件。")
+      throw AppFailure.message("没有收到文件。")
     }
     let invalid = request.files.filter { url in
       guard url.isFileURL else { return true }
@@ -497,9 +498,8 @@ private struct SessionFailure: Error, LocalizedError {
         || access(url.path, R_OK) != 0
     }
     if !invalid.isEmpty {
-      throw SessionFailure(
-        kind: .input,
-        message: "整批文件尚未投递。以下项目不是可读的本地普通文件：\n"
+      throw AppFailure.message(
+        "整批文件尚未投递。以下项目不是可读的本地普通文件：\n"
           + invalid.map(\.path).joined(separator: "\n"))
     }
   }
@@ -533,12 +533,15 @@ private struct SessionFailure: Error, LocalizedError {
     throw lastError
   }
 
-  private func create(_ request: Request, _ selected: Dependencies) async throws -> Outcome {
+  private func create(_ opening: inout OpeningRequest, _ selected: Dependencies) async throws
+    -> Outcome
+  {
+    let files = opening.request.files
     let application: ProcessIdentity
     do {
       application = try await prepareForCreation(selected)
     } catch {
-      throw SessionFailure(kind: .unavailable, message: "未创建会话：\(error.localizedDescription)")
+      throw AppFailure.message("未创建会话：\(error.localizedDescription)")
     }
     let record: Registration
     do { record = try tracking.beginRegistration(using: selected) } catch let error
@@ -546,58 +549,73 @@ private struct SessionFailure: Error, LocalizedError {
     {
       throw error
     } catch {
-      throw SessionFailure(kind: .unavailable, message: "未创建会话：\(error.localizedDescription)")
+      throw AppFailure.message("未创建会话：\(error.localizedDescription)")
     }
     let key = RegistrationKey(record)
+    let budget = OperationBudget(duration: startupTimeout, clock: clock)
+    let confirmed: RegistrationTarget
     do {
-      let budget = OperationBudget(duration: startupTimeout, clock: clock)
       try tracking.advanceRegistration(.starting(ghostty: application), expecting: key)
       let directory =
-        request.files.first?.deletingLastPathComponent()
+        files.first?.deletingLastPathComponent()
         ?? FileManager.default.homeDirectoryForCurrentUser
       var arguments = [selected.neovim.path, "--listen", record.endpoint.path]
-      if !request.files.isEmpty { arguments += ["--"] + request.files.map(\.path) }
+      if !files.isEmpty { arguments += ["--"] + files.map(\.path) }
       // Ghostty adds exec when starting the configured command.
       let command = arguments.map(CommandRunner.quote).joined(separator: " ")
       let timeout = try remaining(budget, limit: 3)
-      unconfirmedOperation = .creation
+      opening.progress = .creating
       _ = try await ghostty.create(
         selected, command: command, directory: directory, timeout: timeout,
         onCreated: { terminal in
           try self.tracking.advanceRegistration(.terminalCreated(terminal), expecting: key)
         })
-      var lastError: any Error = AppFailure.timedOut
-      while !budget.expired {
-        do {
-          guard let current = tracking.registration else { throw AppFailure.message("登记已消失。") }
-          let identity = try await connect(current, selected, budget: budget)
-          try await neovim.verify(
-            request.files, endpoint: record.endpoint, executable: selected.neovim,
-            pid: identity.pid,
-            timeout: remaining(budget, limit: 2)
-          )
-          unconfirmedOperation = nil
-          guard let confirmed = tracking.registration else { throw AppFailure.message("登记已消失。") }
-          try await focus(
-            confirmed, selected, budget: budget)
-          return request.files.isEmpty ? .focused : .opened
-        } catch {
-          if error is RegistrationCommitFailure || tracking.requiresVerification { throw error }
-          if let current = tracking.publishedTarget, try finishClosedStartup(current) {
-            return .closed
-          }
-          if let error = error as? SessionFailure, error.kind == .focus { throw error }
-          lastError = error
-        }
-        try await sleep()
+      guard let target = try await waitForStartupReceipt(files, selected, budget: budget) else {
+        return .closed
       }
-      throw lastError
-    } catch let error as SessionFailure where error.kind == .focus { throw error } catch {
+      confirmed = target
+    } catch {
       tracking.markVerification(error)
-      throw SessionFailure(
-        kind: .uncertain,
-        message: error.localizedDescription)
+      throw error
     }
+    opening.confirmReadyForFocus()
+    do {
+      try await focus(confirmed.record, selected, budget: budget)
+    } catch let focusError {
+      do {
+        if try finishClosedStartup(confirmed) { return .closed }
+      } catch {
+        tracking.markVerification(error)
+        throw AppFailure.message(
+          "\(focusError.localizedDescription)\n会话退出核验失败：\(error.localizedDescription)")
+      }
+      throw focusError
+    }
+    return files.isEmpty ? .focused : .opened
+  }
+
+  /// Returns nil only after verifying and cleaning up an editor that exited during startup.
+  private func waitForStartupReceipt(
+    _ files: [URL], _ selected: Dependencies, budget: OperationBudget
+  ) async throws -> RegistrationTarget? {
+    var lastError: any Error = AppFailure.timedOut
+    while !budget.expired {
+      do {
+        guard let current = tracking.registration else { throw AppFailure.message("登记已消失。") }
+        let identity = try await connect(current, selected, budget: budget)
+        guard let confirmed = tracking.publishedTarget else { throw AppFailure.message("登记已消失。") }
+        try await neovim.verify(
+          files, endpoint: current.endpoint, executable: selected.neovim, pid: identity.pid,
+          timeout: remaining(budget, limit: 2))
+        return confirmed
+      } catch {
+        if error is RegistrationCommitFailure || tracking.requiresVerification { throw error }
+        if let current = tracking.publishedTarget, try finishClosedStartup(current) { return nil }
+        lastError = error
+      }
+      try await sleep()
+    }
+    throw lastError
   }
 
   private func connect(
@@ -632,19 +650,23 @@ private struct SessionFailure: Error, LocalizedError {
   }
 
   private func waitForReceipt(
-    _ files: [URL], record: Registration, identity: EditorIdentity, selected: Dependencies
+    _ opening: inout OpeningRequest, record: Registration, identity: EditorIdentity
   ) async throws {
     let budget = OperationBudget(duration: min(startupTimeout, 5), clock: clock)
     var lastError: any Error = AppFailure.timedOut
     repeat {
       do {
         try await neovim.verify(
-          files, endpoint: record.endpoint, executable: selected.neovim, pid: identity.pid,
-          timeout: remaining(budget, limit: 2))
-        _ = try remaining(budget, limit: 1)
-        return
-      } catch { lastError = error }
-      try await sleep()
+          opening.request.files, endpoint: record.endpoint, executable: record.dependencies.neovim,
+          pid: identity.pid, timeout: remaining(budget, limit: 2))
+      } catch {
+        lastError = error
+        try await sleep()
+        continue
+      }
+      opening.confirmReadyForFocus()
+      _ = try remaining(budget, limit: 1)
+      return
     } while !budget.expired
     throw lastError
   }
@@ -655,18 +677,12 @@ private struct SessionFailure: Error, LocalizedError {
   )
     async throws
   {
-    do {
-      guard let application = record.ghostty, try process(application.pid) == application,
-        let terminalID = record.terminalID
-      else { throw AppFailure.message("目标终端身份已失效。") }
-      try await ghostty.focus(
-        selected, terminalID: terminalID, timeout: remaining(budget, limit: 2))
-      _ = try remaining(budget, limit: 1)
-    } catch {
-      throw SessionFailure(
-        kind: .focus,
-        message: error.localizedDescription)
-    }
+    guard let application = record.ghostty, try process(application.pid) == application,
+      let terminalID = record.terminalID
+    else { throw AppFailure.message("目标终端身份已失效。") }
+    try await ghostty.focus(
+      selected, terminalID: terminalID, timeout: remaining(budget, limit: 2))
+    _ = try remaining(budget, limit: 1)
   }
 
   private func remaining(_ budget: OperationBudget?, limit: TimeInterval) throws -> TimeInterval {
