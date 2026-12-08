@@ -87,7 +87,9 @@ import Testing
       process.waitUntilExit()
     }
     // Ghostty can launch its command before its create call returns and layout settles.
-    let creationDeadline = ProcessInfo.processInfo.systemUptime + 1
+    // The window must cover the child's connect and hello, which take milliseconds on a
+    // normal Mac. If this check ever passes vacuously on a slow runner, raise the window.
+    let creationDeadline = ProcessInfo.processInfo.systemUptime + 0.3
     while process.isRunning && ProcessInfo.processInfo.systemUptime < creationDeadline {
       try await Task.sleep(for: .milliseconds(10))
     }
@@ -193,21 +195,26 @@ import Testing
       if process.isRunning { process.terminate() }
       process.waitUntilExit()
     }
+    let deadline =
+      ProcessInfo.processInfo.systemUptime
+      + (failure == .timeout ? 0.05 : failure == .unstableLayout ? 0.4 : 2)
     let starting = Task {
       try await launch.start(
         in: OwnedTerminal(
           id: "test", pid: process.processIdentifier,
           tty: failure == .wrongTerminal ? "/dev/null" : tty.path),
-        until: ProcessInfo.processInfo.systemUptime
-          + (failure == .timeout ? 0.05 : failure == .unstableLayout ? 0.4 : 2))
+        until: deadline)
     }
     if failure == .cancellation {
       try await Task.sleep(for: .milliseconds(50))
       starting.cancel()
     }
     if failure == .unstableLayout {
-      for columns: UInt16 in [60, 70, 80, 90, 100, 110, 120, 130, 140, 150] {
+      // Resize faster than the 100 ms stability window until just past the deadline.
+      var columns: UInt16 = 50
+      while ProcessInfo.processInfo.systemUptime < deadline + 0.05 {
         try await Task.sleep(for: .milliseconds(50))
+        columns += 10
         try tty.resize(columns: columns, rows: 20)
       }
     }
@@ -217,8 +224,8 @@ import Testing
     } catch {
       // The child must observe cancellation/EOF as well as the parent reporting failure.
     }
-    let deadline = ProcessInfo.processInfo.systemUptime + 2
-    while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+    let exitDeadline = ProcessInfo.processInfo.systemUptime + 2
+    while process.isRunning && ProcessInfo.processInfo.systemUptime < exitDeadline {
       try await Task.sleep(for: .milliseconds(10))
     }
     #expect(!process.isRunning)
