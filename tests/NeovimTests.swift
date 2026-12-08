@@ -31,11 +31,58 @@ import Testing
         endpoint: fixture.endpoint, executable: fixture.executable, timeout: 2)
     }
     try Data().write(to: fixture.endpoint)
+    #expect(
+      await Neovim().responds(at: fixture.endpoint, executable: fixture.executable, timeout: 2)
+        == false)
     await #expect(throws: (any Error).self) {
       _ = try await Neovim().identify(
         endpoint: fixture.endpoint, executable: fixture.executable, timeout: 2)
     }
     #expect(!FileManager.default.fileExists(atPath: fixture.arguments.path))
+  }
+
+  @Test(arguments: [false, true])
+  func respondingEndpointPreservesRegistrationWhenDeliveryIdentityFails(wrongServerName: Bool)
+    async throws
+  {
+    let rpc = try NeovimFixture()
+    defer { rpc.clean() }
+    try rpc.bindSocket()
+    let fixture = SessionFixture()
+    let selected = Dependencies(
+      ghostty: fixture.dependencies.ghostty, neovim: rpc.executable,
+      ghosttyIdentifier: fixture.dependencies.ghosttyIdentifier)
+    let record = Registration(
+      id: UUID(), endpoint: rpc.endpoint, dependencies: selected, phase: .starting,
+      ghostty: fixture.application)
+    fixture.store.record = record
+    let session = fixture.makeSession(neovim: Neovim())
+
+    try Data("1\n".utf8).write(to: rpc.output)
+    session.forgetAfterUserConfirmation()
+    let observer = fixture.observer(session)
+    try await eventually {
+      observer.reports.contains { if case .recovery = $0 { true } else { false } }
+    }
+    #expect(observer.reports.last == .recovery(.refused(.endpointStillResponding)))
+    try #require(fixture.store.record == record)
+    let args = try Data(contentsOf: rpc.arguments).split(separator: 0).map {
+      String(decoding: $0, as: UTF8.self)
+    }
+    #expect(Array(args.suffix(4)) == ["--server", rpc.endpoint.path, "--remote-expr", "1"])
+
+    let serverName = wrongServerName ? "/other.sock" : rpc.endpoint.path
+    let terminalPIDs = wrongServerName ? [21] : []
+    try rpc.respond([fixture.editor.pid, serverName, terminalPIDs])
+    let request = Session.Request.files([URL(fileURLWithPath: #filePath)])
+    session.submit(request)
+    try await eventually { fixture.lastStop(session) != nil }
+    let stopped = try #require(fixture.lastStop(session))
+    #expect(stopped.current == nil)
+    #expect(stopped.notProcessed == [request])
+    #expect(fixture.store.record == record)
+    #expect(fixture.ghostty.creates == 0)
+    #expect(fixture.ghostty.focuses == 0)
   }
 
   @Test func rejectsInvalidRepliesAndClientFailures() async throws {
