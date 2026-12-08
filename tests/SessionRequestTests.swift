@@ -178,7 +178,7 @@ import Testing
     fixture.neovim.deliveryGate?.resume()
     try await eventually { observer.reports.count == start + 1 }
     let stopped = try #require(fixture.lastStop())
-    #expect(stopped.current == .init(request: active, operation: .delivery))
+    #expect(stopped.current == .init(request: active, progress: .delivering))
     #expect(stopped.notProcessed == [.activate, active])
     #expect(fixture.neovim.deliveries.count == 1)
     #expect(fixture.ghostty.creates == 1)
@@ -201,6 +201,33 @@ import Testing
   }
 
   @Test(arguments: [false, true])
+  func confirmedStartupSurvivesFocusAndExitCheckFailures(openFiles: Bool) async throws {
+    let fixture = SessionFixture()
+    let session = fixture.session
+    let file = URL(fileURLWithPath: #filePath)
+    let active: Session.Request = openFiles ? .files([file]) : .activate
+    let laterFile = file.deletingLastPathComponent().appendingPathComponent("SessionTests.swift")
+    let later = Session.Request.files([laterFile])
+    fixture.neovim.onVerify = { fixture.alive = false }
+    fixture.ghostty.focusFails = true
+    fixture.ghostty.onClose = { fixture.store.loadFails = true }
+    session.submit(active)
+    session.submit(later)
+    try await eventually { fixture.lastStop() != nil }
+    let stopped = try #require(fixture.lastStop())
+    let confirmed: Session.FocusFact = openFiles ? .filesDelivered : .sessionReady
+    #expect(stopped.current == .init(request: active, progress: .confirmed(confirmed)))
+    #expect(stopped.notProcessed == [later])
+    #expect(stopped.problem.detail.contains("focus failed"))
+    #expect(stopped.problem.detail.contains("registration unreadable"))
+    #expect(fixture.observer().reports == [.stopped(stopped)])
+    #expect(fixture.store.record?.phase == .ready)
+    #expect(session.requestTermination(.automatic) == .cancel)
+    #expect(fixture.ghostty.creates == 1)
+    #expect(fixture.neovim.deliveries.isEmpty)
+  }
+
+  @Test(arguments: [false, true])
   func recoverySerializesOpensAndReleasesTheSlotOnEitherResult(forgetFails: Bool) async throws {
     let fixture = SessionFixture()
     let old = Registration(
@@ -208,7 +235,7 @@ import Testing
       dependencies: fixture.dependencies, phase: .starting, ghostty: fixture.application)
     fixture.store.record = old
     fixture.store.forgetFails = forgetFails
-    fixture.neovim.pauseIdentification = true
+    fixture.neovim.pauseProbe = true
     let session = fixture.session
     let observer = fixture.observer()
     let changed = Dependencies(
@@ -216,14 +243,14 @@ import Testing
       ghosttyIdentifier: "new.ghostty")
     fixture.selectedDependencies = changed
     session.forgetAfterUserConfirmation()
-    try await eventually { fixture.neovim.identificationGate != nil }
+    try await eventually { fixture.neovim.probeGate != nil }
     session.forgetAfterUserConfirmation()
     #expect(session.requestTermination(.userRequested) == .cancel)
     session.submit(.files([URL(fileURLWithPath: #filePath)]))
     fixture.tick()
     #expect(fixture.store.record == old)
     #expect(fixture.resolutions == 0)
-    fixture.neovim.identificationGate?.resume(throwing: AppFailure.timedOut)
+    fixture.neovim.probeGate?.resume(returning: false)
     try await eventually {
       observer.reports.contains(
         .request(
