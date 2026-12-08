@@ -220,7 +220,7 @@ import Testing
     }
     do {
       try await starting.value
-      Issue.record("不完整的启动协调不应允许编辑器执行。")
+      Issue.record("Incomplete launch coordination must not let the editor execute.")
     } catch {
       // The child must observe cancellation/EOF as well as the parent reporting failure.
     }
@@ -241,7 +241,7 @@ private func applicationExecutable() throws -> URL {
     if FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
     parent.deleteLastPathComponent()
   }
-  throw AppFailure.message("找不到 SwiftPM 构建的原生入口。")
+  throw AppFailure.message("Cannot find the native executable built by SwiftPM.")
 }
 
 private final class TestBundleMarker: NSObject {}
@@ -253,7 +253,7 @@ private final class TestTerminal {
 
   init() throws {
     guard openpty(&master, &slave, nil, nil, nil) == 0, let name = ttyname(slave) else {
-      throw AppFailure.message("无法分配测试伪终端。")
+      throw AppFailure.message("Cannot allocate a test pseudo-terminal.")
     }
     path = String(cString: name)
   }
@@ -261,7 +261,7 @@ private final class TestTerminal {
   func resize(columns: UInt16, rows: UInt16) throws {
     var size = winsize(ws_row: rows, ws_col: columns, ws_xpixel: 0, ws_ypixel: 0)
     guard ioctl(slave, TIOCSWINSZ, &size) == 0 else {
-      throw AppFailure.message("无法设置测试终端尺寸。")
+      throw AppFailure.message("Cannot set the test terminal size.")
     }
   }
 

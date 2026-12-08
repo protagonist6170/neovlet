@@ -64,7 +64,7 @@ import Testing
     #expect(try await fixture.perform(.files([file]), using: fixture.dependencies) == .opened)
     #expect(attempts == 2)
     #expect(fixture.ghostty.creates == 1)
-    // Without RPC delivery, the startup argv is the only evidence the retried request kept its file.
+    // With no RPC delivery, startup argv is the only evidence the retried request kept its file.
     #expect(fixture.neovim.deliveries.isEmpty)
     #expect(fixture.ghostty.launchCommand?.hasSuffix(CommandRunner.quote(file.path)) == true)
   }
@@ -257,7 +257,7 @@ import Testing
       #expect(
         try await fixture.perform(on: session, .activate, using: fixture.dependencies) == .closed)
     } catch {
-      Issue.record("已结束的专用终端不应被当作启动失败：\(error)")
+      Issue.record("An ended dedicated terminal must not be treated as a startup failure: \(error)")
     }
     #expect(fixture.store.record == nil)
     #expect(fixture.ghostty.closedTerminals == ["owned"])
@@ -291,7 +291,7 @@ import Testing
       #expect(
         try await fixture.perform(.files([file]), using: fixture.dependencies) == .opened)
     } catch {
-      Issue.record("已结束的等待终端应允许处理新的明确请求：\(error)")
+      Issue.record("An ended waiting terminal must allow a new explicit request: \(error)")
     }
     #expect(fixture.store.record?.id != oldID)
     #expect(fixture.store.record?.phase == .ready)
