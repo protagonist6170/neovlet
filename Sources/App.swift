@@ -140,21 +140,19 @@ import AppKit
         case .completed: break
         case .notPerformed(let problem): present(problem.detail)
         case .focusFailed(let confirmed, let problem):
-          let fact = confirmed == .filesDelivered ? "文件已确认送达，但聚焦未完成。" : "会话已就绪，但聚焦未完成。"
-          present(fact + "\n" + problem.detail)
+          present(describe(confirmed) + "\n" + problem.detail)
         }
       case .stopped(let report):
         var message = report.problem.detail
         if let current = report.current {
+          let checkRequest = "没有自动重放或另建会话。\n本次请求（请核实结果）："
           let fact: String
-          switch current.operation {
-          case .creation: fact = "终端可能已创建，初始文件接收尚未确认。"
-          case .delivery: fact = "文件可能已送达，接收尚未确认。"
-          case .sessionVerification: fact = "会话核验尚未完成。"
+          switch current.progress {
+          case .creating: fact = "终端可能已创建，初始文件接收尚未确认。" + checkRequest
+          case .delivering: fact = "文件可能已送达，接收尚未确认。" + checkRequest
+          case .confirmed(let confirmed): fact = describe(confirmed)
           }
-          message +=
-            "\n\n" + fact + "没有自动重放或另建会话。\n本次请求（请核实结果）：\n"
-            + describe([current.request])
+          message += "\n\n" + fact + "\n" + describe([current.request])
         }
         if !report.notProcessed.isEmpty {
           message += "\n\n以下请求尚未处理，请检查会话后重新打开：\n" + describe(report.notProcessed)
@@ -176,6 +174,13 @@ import AppKit
       }
     case .terminationSuggested:
       if session.requestTermination(.automatic) == .allow { NSApp.terminate(nil) }
+    }
+  }
+
+  private func describe(_ fact: Session.FocusFact) -> String {
+    switch fact {
+    case .filesDelivered: "文件已确认送达，但聚焦未完成。"
+    case .sessionReady: "会话已就绪，但聚焦未完成。"
     }
   }
 
