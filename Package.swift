@@ -6,9 +6,9 @@ let package = Package(
   platforms: [.macOS(.v15)],
   products: [.executable(name: "Neovlet", targets: ["Neovlet"])],
   targets: [
-    .executableTarget(name: "Neovlet"),
+    .executableTarget(name: "Neovlet", path: "Sources"),
     .testTarget(
       name: "NeovletTests", dependencies: ["Neovlet"],
-      path: "tests/NeovletTests"),
+      path: "tests"),
   ]
 )

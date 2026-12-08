@@ -6,7 +6,7 @@ import Testing
 @Suite @MainActor struct CompatibilityTests {
   @Test func renamedAppRestoresLegacySettingsAndRegisteredSession() async throws {
     let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent()
     let plist = try Data(contentsOf: project.appendingPathComponent("Resources/Info.plist"))
     let document = try PropertyListSerialization.propertyList(from: plist, format: nil)
     let metadata = try #require(document as? [String: Any])

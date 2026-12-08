@@ -63,17 +63,17 @@ The package contains one executable target and one test target. Production code 
 
 | File | Owns |
 | --- | --- |
-| `Sources/Neovlet/App.swift` | Native entry, AppKit events, menu bar, settings/recovery presentation, and execution of approved termination. |
-| `Sources/Neovlet/Session.swift` | The sole intent queue, dependency selection, operation exclusion, reports, recovery orchestration, monitoring, and lifecycle decisions. |
-| `Sources/Neovlet/SessionRegistration.swift` | Registration evidence, reconciliation, commit publication, and final deletion checks. |
-| `Sources/Neovlet/OperationBudget.swift` | Session's monotonic deadline calculations and consent-time exclusion. |
-| `Sources/Neovlet/Ghostty.swift` | Terminal creation, lookup, TTY verification, focus, safe closure, and scripting-error decoding. |
-| `Sources/Neovlet/TerminalLaunch.swift` | Launch handshake, bounded layout wait, and the executable's internal editor-launch branch. |
-| `Sources/Neovlet/Neovim.swift` | Known-endpoint RPC, server/TUI association, file delivery, and receipt confirmation. |
-| `Sources/Neovlet/SessionStore.swift` | Registration encoding, atomic persistence, synchronization, namespace locking, and conservative cleanup. |
-| `Sources/Neovlet/Settings.swift` | User choices, dependency discovery, and validation. |
-| `Sources/Neovlet/SettingsWindow.swift` | First-run and later settings, path selection, validation feedback, and diagnostics. |
-| `Sources/Neovlet/CommandRunner.swift` | Subprocess argv, output collection, deadlines, termination, and reaping. |
+| `Sources/App.swift` | Native entry, AppKit events, menu bar, settings/recovery presentation, and execution of approved termination. |
+| `Sources/Session.swift` | The sole intent queue, dependency selection, operation exclusion, reports, recovery orchestration, monitoring, and lifecycle decisions. |
+| `Sources/SessionRegistration.swift` | Registration evidence, reconciliation, commit publication, and final deletion checks. |
+| `Sources/OperationBudget.swift` | Session's monotonic deadline calculations and consent-time exclusion. |
+| `Sources/Ghostty.swift` | Terminal creation, lookup, TTY verification, focus, safe closure, and scripting-error decoding. |
+| `Sources/TerminalLaunch.swift` | Launch handshake, bounded layout wait, and the executable's internal editor-launch branch. |
+| `Sources/Neovim.swift` | Known-endpoint RPC, server/TUI association, file delivery, and receipt confirmation. |
+| `Sources/SessionStore.swift` | Registration encoding, atomic persistence, synchronization, namespace locking, and conservative cleanup. |
+| `Sources/Settings.swift` | User choices, dependency discovery, and validation. |
+| `Sources/SettingsWindow.swift` | First-run and later settings, path selection, validation feedback, and diagnostics. |
+| `Sources/CommandRunner.swift` | Subprocess argv, output collection, deadlines, termination, and reaping. |
 | `Resources/Ghostty.applescript` | Fixed Ghostty handlers with structured arguments and results. |
 | `Resources/Info.plist` | Static application identity, deployment target, background presentation, Automation explanation, and file types. |
 | `Resources/Neovlet.entitlements` | Apple Events permission-request entitlement used for signing. |
@@ -447,7 +447,7 @@ continuations, presentation acknowledgments, and monitoring ticks. Real subproce
 and pseudoterminal checks run with isolated fixtures, without contacting daily
 Ghostty or Neovim sessions.
 
-| File under `tests/NeovletTests/` | Coverage |
+| File under `tests/` | Coverage |
 | --- | --- |
 | `SessionTests.swift` | Single creation, ordered delivery, identity and recovery, authorization budgets, startup interruption, focus failure, invalid input, and normal cleanup. |
 | `SessionRequestTests.swift` | Settings waits and late results, dependency snapshots, grouped reports, presentation ordering, recovery exclusion, and termination rechecks. |
