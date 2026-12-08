@@ -221,9 +221,9 @@ import Testing
     fixture.store.record = Registration(
       id: UUID(), endpoint: URL(fileURLWithPath: "/private/tmp/test.sock"),
       dependencies: fixture.dependencies, phase: .starting, ghostty: fixture.application)
-    fixture.neovim.pauseIdentification = true
+    fixture.neovim.pauseProbe = true
     let cleanup = Task { try await fixture.forget() }
-    try await eventually { fixture.neovim.identificationGate != nil }
+    try await eventually { fixture.neovim.probeGate != nil }
     #expect(fixture.session.requestTermination(.userRequested) == .cancel)
     let opening = Task {
       try await fixture.perform(
@@ -231,7 +231,7 @@ import Testing
     }
     for _ in 0..<20 { await Task.yield() }
     #expect(fixture.neovim.deliveries.isEmpty)
-    fixture.neovim.identificationGate?.resume(throwing: AppFailure.timedOut)
+    fixture.neovim.probeGate?.resume(returning: false)
     try await cleanup.value
     #expect(try await opening.value == .opened)
     #expect(fixture.store.record?.phase == .ready)
@@ -350,11 +350,29 @@ import Testing
       } else {
         clock.advance(by: 2)
         await #expect(throws: ReportFailure.self) { _ = try await opening.value }
-        #expect(fixture.lastStop(session)?.current?.operation == .delivery)
+        #expect(fixture.lastStop(session)?.current?.progress == .delivering)
       }
       #expect(fixture.neovim.deliveries == [[file]])
       #expect(fixture.ghostty.creates == 1)
     }
+  }
+
+  @Test func confirmedDeliveryAtTheDeadlineStopsBeforeFocusWithItsReceipt() async throws {
+    let fixture = SessionFixture()
+    let clock = ManualSessionClock()
+    let session = fixture.makeSession(startupTimeout: 1, clock: clock)
+    _ = try await fixture.perform(on: session, .activate, using: fixture.dependencies)
+    fixture.neovim.onVerify = { clock.advance(by: 1) }
+    let file = URL(fileURLWithPath: #filePath)
+    let request = Session.Request.files([file])
+    session.submit(request)
+    session.submit(.activate)
+    try await eventually { fixture.lastStop(session) != nil }
+    let stopped = try #require(fixture.lastStop(session))
+    #expect(stopped.current == .init(request: request, progress: .confirmed(.filesDelivered)))
+    #expect(stopped.notProcessed == [.activate])
+    #expect(fixture.neovim.deliveries == [[file]])
+    #expect(fixture.ghostty.focuses == 1)  // Only the initial activation focused the terminal.
   }
 
   @Test func aRunningTerminalWithUnconfirmedRPCIsNeverDiscarded() async throws {
@@ -551,11 +569,12 @@ struct ReportFailure: Error {
 
   func makeSession(
     startupTimeout: TimeInterval = 1, ready: Bool = true, store: (any SessionStoring)? = nil,
+    neovim: (any NeovimAccess)? = nil,
     clock: any SessionClock = SystemSessionClock()
   ) -> Session {
     let observer = SessionObserver()
     let session = Session(
-      store: store ?? self.store, ghostty: ghostty, neovim: neovim,
+      store: store ?? self.store, ghostty: ghostty, neovim: neovim ?? self.neovim,
       resolveDependencies: { [unowned self] in
         resolutions += 1
         if let resolve { return try await resolve() }
@@ -765,20 +784,24 @@ struct ReportFailure: Error {
   var verificationFails = false
   var onIdentify: (() -> Void)?
   var identificationFails = false
-  var pauseIdentification = false
-  var identificationGate: CheckedContinuation<EditorIdentity, any Error>?
+  var respondsToProbe = true
+  var pauseProbe = false
+  var probeGate: CheckedContinuation<Bool, Never>?
   var deliveries: [[URL]] = []
   var deliveryFails = false
   var pauseDelivery = false
   var deliveryGate: CheckedContinuation<Void, Never>?
+  func responds(at endpoint: URL, executable: URL, timeout: TimeInterval) async -> Bool {
+    if pauseProbe {
+      pauseProbe = false
+      return await withCheckedContinuation { probeGate = $0 }
+    }
+    return respondsToProbe
+  }
   func identify(endpoint: URL, executable: URL, timeout: TimeInterval) async throws
     -> EditorIdentity
   {
     if identificationFails { throw AppFailure.timedOut }
-    if pauseIdentification {
-      pauseIdentification = false
-      return try await withCheckedThrowingContinuation { identificationGate = $0 }
-    }
     onIdentify?()
     return EditorIdentity(pid: 20, endpoint: endpoint.path, terminalPIDs: [21])
   }
