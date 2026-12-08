@@ -8,6 +8,7 @@ struct EditorIdentity: Equatable, Sendable {
 }
 
 @MainActor protocol NeovimAccess {
+  func responds(at endpoint: URL, executable: URL, timeout: TimeInterval) async -> Bool
   func identify(endpoint: URL, executable: URL, timeout: TimeInterval) async throws
     -> EditorIdentity
   func deliver(_ files: [URL], endpoint: URL, executable: URL) async throws
@@ -23,13 +24,19 @@ struct EditorIdentity: Equatable, Sendable {
   private static let receiptExpression =
     "json_encode([getpid(),map(getbufinfo(),{_,v -> v.name}),argv()])"
 
+  /// A reply protects the registration even before a terminal UI attaches.
+  func responds(at endpoint: URL, executable: URL, timeout: TimeInterval) async -> Bool {
+    guard Self.isOwnedSocket(endpoint) else { return false }
+    let reply = try? await client(executable, endpoint, ["--remote-expr", "1"], timeout: timeout)
+    return reply?.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+  }
+
   func identify(endpoint: URL, executable: URL, timeout: TimeInterval) async throws
     -> EditorIdentity
   {
-    var info = stat()
-    guard lstat(endpoint.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK,
-      info.st_uid == getuid()
-    else { throw AppFailure.message("自建会话的 RPC socket 尚未就绪或身份无效。") }
+    guard Self.isOwnedSocket(endpoint) else {
+      throw AppFailure.message("自建会话的 RPC socket 尚未就绪或身份无效。")
+    }
     let reply = try await client(
       executable, endpoint, ["--remote-expr", Self.identityExpression], timeout: timeout)
     let value = try JSONDecoder().decode(IdentityReply.self, from: Data(reply.utf8))
@@ -73,6 +80,12 @@ struct EditorIdentity: Equatable, Sendable {
 
   private static func canonical(_ path: String) -> String {
     URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+  }
+
+  private static func isOwnedSocket(_ endpoint: URL) -> Bool {
+    var info = stat()
+    return lstat(endpoint.path, &info) == 0 && info.st_mode & S_IFMT == S_IFSOCK
+      && info.st_uid == getuid()
   }
 
   private struct IdentityReply: Decodable {
