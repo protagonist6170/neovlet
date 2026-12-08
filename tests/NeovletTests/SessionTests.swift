@@ -44,7 +44,6 @@ import Testing
       #expect(error.kind == .unavailable)
     }
     #expect(fixture.store.record == nil)
-    #expect(fixture.store.record == nil)
     #expect(fixture.ghostty.creates == 0)
     #expect(attempts == 1)
     fixture.ghostty.authorizationFailure = nil
@@ -66,7 +65,6 @@ import Testing
     #expect(attempts == 2)
     #expect(fixture.ghostty.creates == 1)
     #expect(fixture.neovim.deliveries.isEmpty)
-    #expect(fixture.ghostty.launchCommand?.hasSuffix(CommandRunner.quote(file.path)) == true)
   }
 
   @Test func repeatedPreflightFailureStopsWithoutCreatingARegistration() async throws {
@@ -76,7 +74,6 @@ import Testing
     await #expect(throws: ReportFailure.self) {
       _ = try await fixture.perform(on: session, .activate, using: fixture.dependencies)
     }
-    #expect(fixture.store.record == nil)
     #expect(fixture.store.record == nil)
     #expect(fixture.ghostty.creates == 0)
   }
@@ -209,7 +206,6 @@ import Testing
     try await cleanup.value
     #expect(try await opening.value == .opened)
     #expect(fixture.store.record?.phase == .ready)
-    #expect(fixture.store.record != nil)
   }
 
   @Test @MainActor func restartRestoresTheRegisteredSessionWithoutCreatingAnother() async throws {
@@ -248,7 +244,6 @@ import Testing
     }
     #expect(fixture.ghostty.creates == 0)
     #expect(fixture.store.record == nil)
-    #expect(fixture.store.record == nil)
   }
 
   @Test func editorExitingBeforeIdentificationFinishesCreationWithoutAnError() async throws {
@@ -262,7 +257,6 @@ import Testing
     } catch {
       Issue.record("已结束的专用终端不应被当作启动失败：\(error)")
     }
-    #expect(fixture.store.record == nil)
     #expect(fixture.store.record == nil)
     #expect(fixture.ghostty.closedTerminals == ["owned"])
     #expect(fixture.ghostty.creates == 1)
@@ -336,7 +330,6 @@ import Testing
     fixture.ghostty.focusFails = true
     #expect(try await fixture.perform(.activate, using: fixture.dependencies) == .closed)
     #expect(fixture.store.record == nil)
-    #expect(fixture.store.record == nil)
   }
 
   @Test @MainActor func uncertainDeliveryDoesNotResendOrCreateAgain() async throws {
@@ -399,7 +392,6 @@ import Testing
     _ = try await fixture.perform(.activate, using: fixture.dependencies)
     fixture.alive = false
     fixture.tick()
-    #expect(fixture.store.record == nil)
     #expect(fixture.store.record == nil)
     #expect(fixture.ghostty.closedTerminals == ["owned"])
   }

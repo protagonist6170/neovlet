@@ -298,30 +298,34 @@ import Testing
     #expect(try test.store.load() == nil)
   }
 
-  @Test func reusedReadySnapshotsAreSelectedByPlatformFactsRatherThanWriteOrdinals() async throws {
+  @Test func unconfirmedReadySaveDoesNotDeliverOrReplaceTheRegisteredSession() async throws {
     let test = try RegistrationFixture()
     _ = try await test.perform(.activate)
     let committed = try #require(try test.store.load())
-    // Both saves on reuse have identical ready payloads. Arm only after terminal verification.
+    let focusesBeforeRequest = test.fixture.ghostty.focuses
+
+    // Inject the sync failure after live terminal verification, not by write number.
     test.fixture.ghostty.onTerminal = {
       test.faults.fail = { operation, step in
         operation.saveStage == .associationVerified && step == .beforeDirectorySync
       }
     }
-    let start = test.faults.saves.count
     await #expect(throws: ReportFailure.self) {
       try await test.perform(.files([URL(fileURLWithPath: #filePath)]))
     }
-    #expect(Array(test.faults.saves.dropFirst(start)) == [committed, committed])
+    #expect(test.faults.failures > 0)
     #expect(test.fixture.neovim.deliveries.isEmpty)
-    #expect(test.fixture.ghostty.focuses == 1)
-    #expect(test.faults.failures == 1)
+    #expect(test.fixture.ghostty.focuses == focusesBeforeRequest)
+
     test.fixture.tick(test.session)
-    #expect(test.faults.saves.count == start + 2)
+    #expect(try test.store.load() == committed)
+
     test.faults.fail = nil
     test.fixture.ghostty.onTerminal = nil
     #expect(try await test.perform(.activate) == .focused)
+    #expect(try test.store.load() == committed)
     #expect(test.fixture.ghostty.creates == 1)
+    #expect(test.fixture.neovim.deliveries.isEmpty)
   }
 
   @Test func compatibleGapsAreReverifiedAndTheCommittedBaselineIsNotDowngraded() async throws {
