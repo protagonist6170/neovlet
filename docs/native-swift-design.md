@@ -323,8 +323,10 @@ final identity checks, durable deletion, and publication of confirmed absence. N
 checks every known editor and retains terminal safeguards. Without editor identity,
 a missing endpoint alone is insufficient. Explicit clearing can handle corrupt data
 but checks baseline, candidate, disk, and all retained conflicts. Live identities
-or failed identity reads prevent clearing; with no known identity, a responding RPC
-endpoint also prevents it.
+or failed identity reads prevent clearing. With no known editor identity, a successful
+read-only RPC round trip to the registered socket also prevents clearing, even if no
+terminal UI is attached or Neovim reports a different server address. File delivery
+still requires a matching server address and a verified terminal association.
 
 Explicit clearing is refused while work is active or queued. Once accepted, it takes
 the operation slot before asynchronous checks, rechecks disk identity after those
@@ -346,9 +348,13 @@ deletions, discard unresolved conflicts, or permit automatic quit in those state
 
 App renders structured facts without inspecting Session internals or parsing error
 text. `RequestReport` covers normal outcomes, failures before execution, and focus
-failure after confirmed effects. `StopReport` combines the possibly affected current
-request and the unprocessed remainder without duplication. Authorization or identity
-failure before delivery belongs in the unprocessed group.
+failure after confirmed effects. Each open request retains its progress through focus
+and exit checks. If a startup receipt succeeds and both focus and the exit check fail,
+`StopReport` includes the confirmed receipt (or readiness for an empty activation),
+both errors, and the remaining unprocessed requests. During reuse, a positive receipt
+at the polling deadline also stays confirmed when the deadline prevents focus.
+Authorization or identity failure before delivery puts the current request in the
+unprocessed group.
 
 | Outcome | Report |
 | --- | --- |
