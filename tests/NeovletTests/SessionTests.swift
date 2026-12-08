@@ -44,7 +44,6 @@ import Testing
       #expect(error.kind == .unavailable)
     }
     #expect(fixture.store.record == nil)
-    #expect(fixture.store.record == nil)
     #expect(fixture.ghostty.creates == 0)
     #expect(attempts == 1)
     fixture.ghostty.authorizationFailure = nil
@@ -65,6 +64,7 @@ import Testing
     #expect(try await fixture.perform(.files([file]), using: fixture.dependencies) == .opened)
     #expect(attempts == 2)
     #expect(fixture.ghostty.creates == 1)
+    // With no RPC delivery, startup argv is the only evidence the retried request kept its file.
     #expect(fixture.neovim.deliveries.isEmpty)
     #expect(fixture.ghostty.launchCommand?.hasSuffix(CommandRunner.quote(file.path)) == true)
   }
@@ -76,7 +76,6 @@ import Testing
     await #expect(throws: ReportFailure.self) {
       _ = try await fixture.perform(on: session, .activate, using: fixture.dependencies)
     }
-    #expect(fixture.store.record == nil)
     #expect(fixture.store.record == nil)
     #expect(fixture.ghostty.creates == 0)
   }
@@ -209,7 +208,6 @@ import Testing
     try await cleanup.value
     #expect(try await opening.value == .opened)
     #expect(fixture.store.record?.phase == .ready)
-    #expect(fixture.store.record != nil)
   }
 
   @Test @MainActor func restartRestoresTheRegisteredSessionWithoutCreatingAnother() async throws {
@@ -248,7 +246,6 @@ import Testing
     }
     #expect(fixture.ghostty.creates == 0)
     #expect(fixture.store.record == nil)
-    #expect(fixture.store.record == nil)
   }
 
   @Test func editorExitingBeforeIdentificationFinishesCreationWithoutAnError() async throws {
@@ -260,9 +257,8 @@ import Testing
       #expect(
         try await fixture.perform(on: session, .activate, using: fixture.dependencies) == .closed)
     } catch {
-      Issue.record("已结束的专用终端不应被当作启动失败：\(error)")
+      Issue.record("An ended dedicated terminal must not be treated as a startup failure: \(error)")
     }
-    #expect(fixture.store.record == nil)
     #expect(fixture.store.record == nil)
     #expect(fixture.ghostty.closedTerminals == ["owned"])
     #expect(fixture.ghostty.creates == 1)
@@ -295,7 +291,7 @@ import Testing
       #expect(
         try await fixture.perform(.files([file]), using: fixture.dependencies) == .opened)
     } catch {
-      Issue.record("已结束的等待终端应允许处理新的明确请求：\(error)")
+      Issue.record("An ended waiting terminal must allow a new explicit request: \(error)")
     }
     #expect(fixture.store.record?.id != oldID)
     #expect(fixture.store.record?.phase == .ready)
@@ -335,7 +331,6 @@ import Testing
     fixture.neovim.onVerify = { fixture.alive = false }
     fixture.ghostty.focusFails = true
     #expect(try await fixture.perform(.activate, using: fixture.dependencies) == .closed)
-    #expect(fixture.store.record == nil)
     #expect(fixture.store.record == nil)
   }
 
@@ -399,7 +394,6 @@ import Testing
     _ = try await fixture.perform(.activate, using: fixture.dependencies)
     fixture.alive = false
     fixture.tick()
-    #expect(fixture.store.record == nil)
     #expect(fixture.store.record == nil)
     #expect(fixture.ghostty.closedTerminals == ["owned"])
   }

@@ -87,7 +87,9 @@ import Testing
       process.waitUntilExit()
     }
     // Ghostty can launch its command before its create call returns and layout settles.
-    let creationDeadline = ProcessInfo.processInfo.systemUptime + 1
+    // The window must cover the child's connect and hello, which take milliseconds on a
+    // normal Mac. If this check ever passes vacuously on a slow runner, raise the window.
+    let creationDeadline = ProcessInfo.processInfo.systemUptime + 0.3
     while process.isRunning && ProcessInfo.processInfo.systemUptime < creationDeadline {
       try await Task.sleep(for: .milliseconds(10))
     }
@@ -193,32 +195,37 @@ import Testing
       if process.isRunning { process.terminate() }
       process.waitUntilExit()
     }
+    let deadline =
+      ProcessInfo.processInfo.systemUptime
+      + (failure == .timeout ? 0.05 : failure == .unstableLayout ? 0.4 : 2)
     let starting = Task {
       try await launch.start(
         in: OwnedTerminal(
           id: "test", pid: process.processIdentifier,
           tty: failure == .wrongTerminal ? "/dev/null" : tty.path),
-        until: ProcessInfo.processInfo.systemUptime
-          + (failure == .timeout ? 0.05 : failure == .unstableLayout ? 0.4 : 2))
+        until: deadline)
     }
     if failure == .cancellation {
       try await Task.sleep(for: .milliseconds(50))
       starting.cancel()
     }
     if failure == .unstableLayout {
-      for columns: UInt16 in [60, 70, 80, 90, 100, 110, 120, 130, 140, 150] {
+      // Resize faster than the 100 ms stability window until just past the deadline.
+      var columns: UInt16 = 50
+      while ProcessInfo.processInfo.systemUptime < deadline + 0.05 {
         try await Task.sleep(for: .milliseconds(50))
+        columns += 10
         try tty.resize(columns: columns, rows: 20)
       }
     }
     do {
       try await starting.value
-      Issue.record("不完整的启动协调不应允许编辑器执行。")
+      Issue.record("Incomplete launch coordination must not let the editor execute.")
     } catch {
       // The child must observe cancellation/EOF as well as the parent reporting failure.
     }
-    let deadline = ProcessInfo.processInfo.systemUptime + 2
-    while process.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+    let exitDeadline = ProcessInfo.processInfo.systemUptime + 2
+    while process.isRunning && ProcessInfo.processInfo.systemUptime < exitDeadline {
       try await Task.sleep(for: .milliseconds(10))
     }
     #expect(!process.isRunning)
@@ -234,7 +241,7 @@ private func applicationExecutable() throws -> URL {
     if FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
     parent.deleteLastPathComponent()
   }
-  throw AppFailure.message("找不到 SwiftPM 构建的原生入口。")
+  throw AppFailure.message("Cannot find the native executable built by SwiftPM.")
 }
 
 private final class TestBundleMarker: NSObject {}
@@ -246,7 +253,7 @@ private final class TestTerminal {
 
   init() throws {
     guard openpty(&master, &slave, nil, nil, nil) == 0, let name = ttyname(slave) else {
-      throw AppFailure.message("无法分配测试伪终端。")
+      throw AppFailure.message("Cannot allocate a test pseudo-terminal.")
     }
     path = String(cString: name)
   }
@@ -254,7 +261,7 @@ private final class TestTerminal {
   func resize(columns: UInt16, rows: UInt16) throws {
     var size = winsize(ws_row: rows, ws_col: columns, ws_xpixel: 0, ws_ypixel: 0)
     guard ioctl(slave, TIOCSWINSZ, &size) == 0 else {
-      throw AppFailure.message("无法设置测试终端尺寸。")
+      throw AppFailure.message("Cannot set the test terminal size.")
     }
   }
 
